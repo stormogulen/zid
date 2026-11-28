@@ -69,6 +69,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "zid-random", .path = "examples/random/main.zig", .step_name = "run-random", .desc = "RandomOrderedId: ids that need no node id" },
         .{ .name = "zid-random-testing", .path = "examples/random_testing/main.zig", .step_name = "run-random-testing", .desc = "Deterministic RandomOrderedId tests: ManualClock and a seeded PRNG" },
 
+        .{ .name = "zid-standards", .path = "examples/standards/main.zig", .step_name = "run-standards", .desc = "ULIDs and UUIDv7s from RandomGenerator" },
         .{ .name = "zid-random-threaded", .path = "examples/random_threaded/main.zig", .step_name = "run-random-threaded", .desc = "One RandomGenerator per thread, no node ids" },
         .{ .name = "zid-benchmark", .path = "examples/benchmark/main.zig", .step_name = "run-benchmark", .desc = "Benchmark generator cost and real-clock throughput" },
     };

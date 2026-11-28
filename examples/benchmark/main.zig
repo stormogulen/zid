@@ -34,6 +34,8 @@ const RandomBenchId = zid.RandomOrderedId(.{
     .epoch = .unix,
 });
 
+const UuidBenchId = zid.UuidV7(.{ .tag = struct {} });
+
 const iterations = 10_000_000;
 
 const Result = struct {
@@ -143,6 +145,27 @@ fn benchRandom(io: std.Io, gen: anytype) !Result {
     return .{ .elapsed_ns = elapsedNs(start, io), .exhausted_retries = 0 };
 }
 
+fn benchUuidCost(io: std.Io) !Result {
+    var clock = zid.ManualClock{ .value = 1_000 };
+    var prng: std.Random.DefaultPrng = .init(1);
+    var gen = zid.RandomGenerator(UuidBenchId, zid.ManualClock, std.Random.DefaultPrng).init(.{
+        .clock = &clock,
+        .random = &prng,
+    });
+    return benchRandom(io, &gen);
+}
+
+/// One `toString` and one `parse` per id, on ids that change every round.
+fn benchStringRoundTrip(comptime Id: type, io: std.Io) !Result {
+    const start = std.Io.Timestamp.now(io, .awake);
+    for (0..iterations) |i| {
+        const id = Id.fromParts(.{ .timestamp = @truncate(1_000 + i / 1024), .random = @truncate(i *% 0x9E3779B97F4A7C15) });
+        const text = id.toString();
+        std.mem.doNotOptimizeAway(try Id.parse(&text));
+    }
+    return .{ .elapsed_ns = elapsedNs(start, io), .exhausted_retries = 0 };
+}
+
 fn benchRealThroughput(io: std.Io) !Result {
     var clock = zid.MonotonicClock.init(io);
     var gen = zid.Generator(BenchId, zid.MonotonicClock).init(.{
@@ -218,6 +241,15 @@ pub fn main(init: std.process.Init) !void {
     try writer.flush();
 
     try report(writer, "RandomGenerator cost (ManualClock, IoRandom)", try benchRandomIoCost(io));
+    try writer.flush();
+
+    try report(writer, "RandomGenerator cost, UuidV7 (ManualClock, seeded PRNG)", try benchUuidCost(io));
+    try writer.flush();
+
+    try report(writer, "ULID string round trip (toString + parse)", try benchStringRoundTrip(RandomBenchId, io));
+    try writer.flush();
+
+    try report(writer, "UUIDv7 string round trip (toString + parse)", try benchStringRoundTrip(UuidBenchId, io));
     try writer.flush();
 
     try report(writer, "Real throughput (MonotonicClock)", try benchRealThroughput(io));

@@ -10,7 +10,7 @@ A small, zero-cost, compile-time verified ordered identity primitive.
 ## Install
 
 ```sh
-zig fetch --save git+https://github.com/stormogulen/zid
+zig fetch --save git+https://github.com/stormogulen/zid#v0.3.0
 ```
 
 <!-- zig-snippet: unchecked -->
@@ -29,6 +29,7 @@ Requires Zig 0.16.0. Zig 0.17 is not supported yet.
 - **Zero runtime cost** — All bit packing/unpacking is inlined
 - **Explicit errors** — Clock drift, sequence exhaustion surfaced to caller
 - **Testable** — Swappable clock implementations for deterministic tests
+- **Standard formats** — ULIDs and UUIDv7 (RFC 9562), as strings and bytes
 
 ## Design Constraints
 
@@ -90,6 +91,7 @@ zig build run-shared-generator  # several threads sharing one AtomicGenerator
 zig build run-random         # RandomOrderedId: ids that need no node id
 zig build run-random-testing # deterministic RandomOrderedId tests with a seeded PRNG
 zig build run-random-threaded  # one RandomGenerator per thread, no node ids
+zig build run-standards      # ULIDs and UUIDv7s, and parsing ids from other systems
 zig build run-benchmark -Doptimize=ReleaseFast  # generator cost vs real-clock throughput
 ```
 
@@ -540,13 +542,85 @@ How it works, and where it differs from TigerBeetle:
   higher than for fully random ids, which is the price of ordering.
 - **Threads:** there is no atomic version. Give each thread its own
   generator; without node ids there is nothing to hand out.
-- **Strings** are 26 characters, strict like `OrderedId`'s. With 48/80
-  bits and `.epoch = .unix` the string is a valid ULID.
+- **Strings** are 26 characters, strict like `OrderedId`'s. With the
+  `.ulid` config they are ULIDs; see below.
 
 Which to use: `OrderedId` when you can assign node ids. It is half the
 size (a `u64`), fully deterministic, and orders ties by node.
 `RandomOrderedId` when assigning node ids is a nuisance: many short-lived
 processes, ids made on clients, devices that come and go.
+
+## Standard formats: ULID and UUIDv7
+
+When ids leave your program, a standard format saves everyone a
+converter. zid has two, both time-ordered and both made by
+`RandomGenerator`.
+
+A **ULID** is a `RandomOrderedId` with the `.ulid` config: a 48-bit Unix
+millisecond timestamp and 80 random bits.
+
+<!-- zig-snippet: ulid -->
+```zig
+const EventKey = zid.RandomOrderedId(.ulid(struct {}));
+
+// The ULID spec says readers accept any case; `parse` alone is strict.
+const key = try EventKey.parseIgnoreCase("01arz3ndektsv4rrffq69g5fav");
+const text = key.toString(); // "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+const bytes = key.toBytes(); // the ULID binary form, 16 bytes
+```
+
+A **UUIDv7** (RFC 9562) has the same 48-bit timestamp, then the version
+and variant bits every UUID carries, around 74 random bits. It is what
+databases and other languages already understand as a `uuid`.
+
+<!-- zig-snippet: uuid-type -->
+```zig
+const SessionId = zid.UuidV7(.{ .tag = struct {} });
+```
+
+<!-- zig-snippet: uuid-generator -->
+```zig
+var gen = zid.RandomGenerator(SessionId, zid.MonotonicClock, zid.IoRandom).init(.{
+    .clock = &clock,
+    .random = &random,
+});
+
+const id = try gen.next();
+const text_form = id.toString(); // "01a1fea2-1313-7534-9e5f-2a748697e460", say
+```
+
+<!-- zig-snippet: uuid-parse -->
+```zig
+const id = try SessionId.parseIgnoreCase("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
+const created = id.unixMillis(); // 1_645_557_742_000
+const column = id.toBytes(); // for a 16-byte uuid column
+```
+
+- **Strict and lenient parsing.** `parse` accepts exactly what
+  `toString` writes (uppercase for ULIDs, lowercase for UUIDs), so every
+  id has one string. Both standards ask readers to accept any case;
+  `parseIgnoreCase` does. Neither accepts anything else: no Crockford
+  `I`/`L`/`O` aliases, no braces, `urn:uuid:` or hyphen-less UUIDs.
+- **Checked on the way in.** `UuidV7.fromRaw`, `fromBytes` and `parse`
+  reject other UUID versions (`error.NotVersion7`) and variants
+  (`error.NotRfc9562Variant`). A ULID can't be invalid except for a
+  first character above `7` (`error.ValueTooLarge`).
+- **Generation** is RFC 9562's "monotonic random" method (section 6.2,
+  method 2): fresh random bits on a new millisecond, plus one within it.
+  Ids from one generator strictly increase, and the string, byte and
+  integer orders all agree.
+- **Collisions** work as for `RandomOrderedId`, with fewer random bits:
+  for two generators issuing n ids each in the same millisecond, about
+  2n / 2^79 for a ULID and 2n / 2^73 for a UUIDv7. Both negligible.
+- **Tested against the standards:** the RFC 9562 UUIDv7 example
+  (appendix A.6), and the ULID spec's examples, monotonic sequence and
+  largest value.
+- **Same API** as `RandomOrderedId`: `fromParts`, `fromInts`, `minAt` and
+  `maxAt` for range queries, `{f}` printing, typed ids through `.tag`.
+
+Which to use: UUIDv7 when the id goes into a database `uuid` column or
+another system that expects UUIDs. ULID when you want the shorter,
+case-insensitive string, or the other side speaks ULID.
 
 ## License
 

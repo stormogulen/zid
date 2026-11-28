@@ -1,4 +1,8 @@
-//! Generator for `RandomOrderedId`.
+//! Generator for `RandomOrderedId` and `UuidV7`.
+//!
+//! For a UuidV7 this is RFC 9562's "monotonic random" method (section
+//! 6.2, method 2): fresh random bits on a new millisecond, plus one
+//! within it, across the 74 random bits (rand_a and rand_b together).
 //!
 //! Responsibilities:
 //!
@@ -31,6 +35,7 @@ const errors = @import("../errors.zig");
 const generator = @import("../generator.zig");
 const clock = @import("../clock.zig");
 const RandomOrderedId = @import("id.zig").RandomOrderedId;
+const UuidV7 = @import("../uuid/id.zig").UuidV7;
 
 /// One owner per generator: copying one (`var b = a;`) after it has
 /// issued ids forks its state. Within a millisecond both copies then add
@@ -42,9 +47,7 @@ pub fn RandomGenerator(
     comptime RandomType: type,
 ) type {
     comptime {
-        if (!generator.isContainer(IdType) or !@hasDecl(IdType, "Random") or !@hasDecl(IdType, "fromParts") or !@hasDecl(IdType, "timestampFromUnixMillis")) {
-            @compileError("RandomGenerator's IdType must be a zid.RandomOrderedId type, found " ++ @typeName(IdType));
-        }
+        checkIdType(IdType);
         generator.checkClock("RandomGenerator", ClockType);
         checkRandomSource(RandomType);
     }
@@ -171,6 +174,43 @@ pub fn successor(
         @panic("zid: random successor produced an id that is not greater than the last");
     }
     return id;
+}
+
+/// Everything `RandomGenerator`, `successor` and `drawStart` use from an
+/// id type, with full signatures, so a type that doesn't fit fails here
+/// with one error naming what is missing, not deep inside the generator.
+fn checkIdType(comptime IdType: type) void {
+    const expected = "a zid.RandomOrderedId or zid.UuidV7 type";
+    if (!generator.isContainer(IdType)) {
+        @compileError("RandomGenerator's IdType must be " ++ expected ++ ", found " ++ @typeName(IdType));
+    }
+    for ([_][]const u8{ "Timestamp", "Random", "Parts" }) |decl| {
+        if (!@hasDecl(IdType, decl)) {
+            @compileError("RandomGenerator's IdType must be " ++ expected ++ "; " ++ @typeName(IdType) ++ " has no `pub const " ++ decl ++ "`");
+        }
+    }
+    checkUnsignedInt(IdType, "Timestamp", IdType.Timestamp, 64);
+    checkUnsignedInt(IdType, "Random", IdType.Random, 128);
+
+    checkIdFn(IdType, "fromParts", fn (IdType.Parts) IdType);
+    checkIdFn(IdType, "timestampFromUnixMillis", fn (u64) errors.TimestampError!IdType.Timestamp);
+    checkIdFn(IdType, "maxAt", fn (IdType.Timestamp) IdType);
+    checkIdFn(IdType, "timestamp", fn (IdType) IdType.Timestamp);
+    checkIdFn(IdType, "random", fn (IdType) IdType.Random);
+    checkIdFn(IdType, "raw", fn (IdType) u128);
+}
+
+fn checkUnsignedInt(comptime IdType: type, comptime decl: []const u8, comptime T: type, comptime max_bits: u16) void {
+    const info = @typeInfo(T);
+    if (info != .int or info.int.signedness != .unsigned or info.int.bits > max_bits) {
+        @compileError(std.fmt.comptimePrint("{s}.{s} must be an unsigned integer of at most {d} bits, found {s}", .{ @typeName(IdType), decl, max_bits, @typeName(T) }));
+    }
+}
+
+fn checkIdFn(comptime IdType: type, comptime name: []const u8, comptime Expected: type) void {
+    if (!@hasDecl(IdType, name) or @TypeOf(@field(IdType, name)) != Expected) {
+        @compileError("RandomGenerator's IdType must provide `pub fn " ++ name ++ "` of type " ++ @typeName(Expected) ++ "; " ++ @typeName(IdType) ++ " doesn't");
+    }
 }
 
 fn checkRandomSource(comptime RandomType: type) void {
@@ -300,4 +340,21 @@ test "tiny random field: a start of 0 fits four ids, a start of 1 fits three" {
         } else |err| try std.testing.expectEqual(error.SequenceExhausted, err);
         try std.testing.expectEqual(case[1], issued);
     }
+}
+
+test "UuidV7: one generator's ids increase and stay valid UUIDv7s" {
+    const SessionId = UuidV7(.{ .tag = struct {} });
+    var manual = clock.ManualClock{ .value = 1_645_557_742_000 };
+    var prng: std.Random.DefaultPrng = .init(5);
+    var gen = RandomGenerator(SessionId, clock.ManualClock, std.Random.DefaultPrng).init(.{ .clock = &manual, .random = &prng });
+
+    var previous = try gen.next();
+    for (0..1_000) |i| {
+        if (i % 10 == 0) manual.advance(1);
+        const id = try gen.next();
+        try std.testing.expect(id.raw() > previous.raw());
+        try std.testing.expectEqual(id, try SessionId.parse(&id.toString()));
+        previous = id;
+    }
+    try std.testing.expectEqual(1_645_557_742_100, previous.unixMillis());
 }

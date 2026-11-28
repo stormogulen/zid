@@ -13,9 +13,9 @@
 //!   guarantee the values fit).
 //! - Accept raw values and strings from outside only after checking that
 //!   they could have been produced by this layout.
-//! - Decode, compare, order, format, and encode ids. With 48 timestamp
-//!   bits, 80 random bits and `.epoch = .unix`, the encoded string is a
-//!   valid ULID.
+//! - Decode, compare, order, format, and encode ids, as strings and as
+//!   16 big-endian bytes. With the `.ulid` config (48 timestamp bits, 80
+//!   random bits, `.epoch = .unix`) both are ULIDs.
 //! - Convert between epoch-relative timestamps and Unix milliseconds.
 //!
 //! Does NOT:
@@ -43,6 +43,16 @@ pub const RandomConfig = struct {
     epoch: Epoch,
     /// What `{f}` calls the id. Display only.
     name: []const u8 = "RandomOrderedId",
+
+    /// The ULID layout (https://github.com/ulid/spec): a 48-bit Unix
+    /// millisecond timestamp and 80 random bits. Ids of this type are
+    /// ULIDs: `toString` writes the ULID string and `toBytes` the ULID
+    /// binary form.
+    ///
+    ///     const OrderKey = zid.RandomOrderedId(.ulid(struct {}));
+    pub fn ulid(comptime tag: type) RandomConfig {
+        return .{ .timestamp_bits = 48, .random_bits = 80, .tag = tag, .epoch = .unix, .name = "Ulid" };
+    }
 };
 
 pub fn RandomOrderedId(comptime config: RandomConfig) type {
@@ -120,10 +130,25 @@ pub fn RandomOrderedId(comptime config: RandomConfig) type {
             return @enumFromInt(raw_value);
         }
 
+        /// The id as an integer: timestamp above random bits.
         pub fn raw(self: Self) u128 {
             return @intFromEnum(self);
         }
 
+        /// The raw value as 16 bytes, most significant first. For the
+        /// `.ulid` layout this is the ULID binary form.
+        pub fn toBytes(self: Self) [16]u8 {
+            var bytes: [16]u8 = undefined;
+            std.mem.writeInt(u128, &bytes, self.raw(), .big);
+            return bytes;
+        }
+
+        /// Accepts 16 big-endian bytes, with the same check as `fromRaw`.
+        pub fn fromBytes(bytes: [16]u8) errors.RawError!Self {
+            return fromRaw(std.mem.readInt(u128, &bytes, .big));
+        }
+
+        /// The timestamp and random fields.
         pub fn decode(self: Self) Parts {
             std.debug.assert(self.raw() & ~layout_mask == 0);
             return .{
@@ -132,10 +157,12 @@ pub fn RandomOrderedId(comptime config: RandomConfig) type {
             };
         }
 
+        /// Milliseconds since `epoch`.
         pub fn timestamp(self: Self) Timestamp {
             return self.decode().timestamp;
         }
 
+        /// The random field: fresh bits, or a count up from them.
         pub fn random(self: Self) Random {
             return self.decode().random;
         }
@@ -145,15 +172,19 @@ pub fn RandomOrderedId(comptime config: RandomConfig) type {
             return unixMillisFromTimestamp(self.timestamp());
         }
 
+        /// The timestamp field for a Unix millisecond; fails before the
+        /// epoch or past `max_unix_millis`.
         pub fn timestampFromUnixMillis(unix_millis: u64) errors.TimestampError!Timestamp {
             if (unix_millis < epoch.unix_millis) return error.BeforeEpoch;
             return std.math.cast(Timestamp, unix_millis - epoch.unix_millis) orelse error.TimestampOverflow;
         }
 
+        /// The Unix millisecond a timestamp field stands for.
         pub fn unixMillisFromTimestamp(at: Timestamp) u64 {
             return epoch.unix_millis + at;
         }
 
+        /// Whether two ids are the same value.
         pub fn eql(self: Self, other: Self) bool {
             return self == other;
         }
@@ -165,6 +196,7 @@ pub fn RandomOrderedId(comptime config: RandomConfig) type {
             return std.math.order(self.raw(), other.raw());
         }
 
+        /// For `std.mem.sort`: ascending, in `order`'s order.
         pub fn lessThan(context: void, a: Self, b: Self) bool {
             _ = context;
             return a.order(b) == .lt;
@@ -193,14 +225,26 @@ pub fn RandomOrderedId(comptime config: RandomConfig) type {
             return fromRaw(try codec.decode(s));
         }
 
+        /// Like `parse`, but accepts lowercase letters too, as the ULID
+        /// spec requires of readers. `I`, `L`, `O` and `U` are still
+        /// rejected (see encoding.zig).
+        pub fn parseIgnoreCase(s: []const u8) errors.ParseError!Self {
+            if (s.len != encoded_len) return error.InvalidLength;
+            var upper: [encoded_len]u8 = undefined;
+            return parse(std.ascii.upperString(&upper, s));
+        }
+
+        /// Writes the `toString` form.
         pub fn writeString(self: Self, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             try writer.writeAll(&self.toString());
         }
 
+        /// `{f}` with this prints the `toString` form alone.
         pub fn fmtString(self: Self) std.fmt.Alt(Self, writeString) {
             return .{ .data = self };
         }
 
+        /// `{f}`: the name, the raw value and the decoded fields.
         pub fn format(self: Self, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             const parts = self.decode();
             try writer.print("{s}({d})[t={d},r=0x{x}]", .{ config.name, self.raw(), parts.timestamp, parts.random });
@@ -243,6 +287,59 @@ test "a 48/80 id with the Unix epoch encodes as a ULID" {
     });
     try std.testing.expectEqualStrings("7ZZZZZZZZZZZZZZZZZZZZZZZZZ", &max.toString());
     try std.testing.expectEqual(std.math.maxInt(u48), max.unixMillis());
+}
+
+const Ulid = RandomOrderedId(.ulid(struct {}));
+
+test "ULID spec: the timestamp of the seed-time example" {
+    // From the ULID reference implementation: ulid(1469918176385) starts with 01ARYZ6S41.
+    const id = Ulid.fromParts(.{ .timestamp = 1_469_918_176_385, .random = 0 });
+    try std.testing.expectEqualStrings("01ARYZ6S41", id.toString()[0..10]);
+    const parsed = try Ulid.parse("01ARYZ6S41TSV4RRFFQ69G5FAV");
+    try std.testing.expectEqual(1_469_918_176_385, parsed.unixMillis());
+}
+
+test "ULID spec: monotonic ids in one millisecond count up by one, with carry" {
+    // The spec's monotonicity example.
+    const sequence = [_][]const u8{
+        "01BX5ZZKBKACTAV9WEVGEMMVRY",
+        "01BX5ZZKBKACTAV9WEVGEMMVRZ",
+        "01BX5ZZKBKACTAV9WEVGEMMVS0",
+        "01BX5ZZKBKACTAV9WEVGEMMVS1",
+    };
+    for (sequence[0 .. sequence.len - 1], sequence[1..]) |earlier, later| {
+        const a = try Ulid.parse(earlier);
+        const b = try Ulid.parse(later);
+        try std.testing.expectEqual(a.timestamp(), b.timestamp());
+        try std.testing.expectEqual(a.random() + 1, b.random());
+    }
+}
+
+test "ULID spec: the largest ULID; anything above it is rejected" {
+    try std.testing.expectEqual(std.math.maxInt(u128), (try Ulid.parse("7ZZZZZZZZZZZZZZZZZZZZZZZZZ")).raw());
+    try std.testing.expectError(error.ValueTooLarge, Ulid.parse("80000000000000000000000000"));
+}
+
+test "ULID binary form: 16 big-endian bytes" {
+    // Bytes from the Elixir `ulid` package's docs (timestamp 1469918176385);
+    // the string from an independent Python encoder.
+    const bytes = [16]u8{ 1, 86, 61, 243, 100, 129, 149, 125, 206, 44, 55, 150, 198, 186, 71, 79 };
+    const id = try Ulid.fromBytes(bytes);
+    try std.testing.expectEqual(1_469_918_176_385, id.unixMillis());
+    try std.testing.expectEqualStrings("01ARYZ6S41JNYWWB1QJV3BMHTF", &id.toString());
+    try std.testing.expectEqualSlices(u8, &bytes, &id.toBytes());
+
+    const Small = RandomOrderedId(.{ .timestamp_bits = 20, .random_bits = 20, .tag = struct {}, .epoch = .unix });
+    var too_wide: [16]u8 = @splat(0);
+    too_wide[10] = 1; // bit 40
+    try std.testing.expectError(error.ReservedBitsSet, Small.fromBytes(too_wide));
+}
+
+test "parse is strict; parseIgnoreCase accepts lowercase" {
+    try std.testing.expectError(error.InvalidCharacter, Ulid.parse("01arz3ndektsv4rrffq69g5fav"));
+    try std.testing.expectEqual(try Ulid.parse("01ARZ3NDEKTSV4RRFFQ69G5FAV"), try Ulid.parseIgnoreCase("01arz3ndektsv4rrffq69g5fav"));
+    try std.testing.expectError(error.InvalidCharacter, Ulid.parseIgnoreCase("01arz3ndektsv4rrffq69g5fai"));
+    try std.testing.expectError(error.InvalidLength, Ulid.parseIgnoreCase("01arz3"));
 }
 
 test "toString and parse round trip; parse is strict" {

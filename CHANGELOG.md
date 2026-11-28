@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+## Version 0.3.0
+
+### Added
+- `UuidV7(.{ .tag = ... })`: UUID version 7 (RFC 9562) ids. A 48-bit Unix
+  millisecond timestamp and 74 random bits around the version and
+  variant bits, with the same API as `RandomOrderedId`. Canonical
+  36-character strings (`parse` strict lowercase, `parseIgnoreCase` any
+  case), 16-byte big-endian `toBytes`/`fromBytes`, and `fromRaw` checks
+  that rejects other versions (`error.NotVersion7`) and variants
+  (`error.NotRfc9562Variant`). New error sets `UuidRawError` and
+  `UuidParseError`.
+- `RandomGenerator` makes `UuidV7` ids, using RFC 9562's "monotonic
+  random" method. `UuidV7` joins the random property and fuzz tests.
+- `RandomConfig.ulid(tag)`: the ULID layout as a preset,
+  `zid.RandomOrderedId(.ulid(struct {}))`.
+- `RandomOrderedId.toBytes`/`fromBytes` (16 big-endian bytes; the ULID
+  binary form for `.ulid`) and `parseIgnoreCase` (lowercase accepted,
+  as the ULID spec requires of readers).
+- Tests against the standards: the RFC 9562 UUIDv7 example, and the
+  ULID spec's examples, monotonic sequence and largest value.
+- `examples/standards` (`zig build run-standards`, run in CI) and a
+  README section on both formats.
+- Fuzz and property tests for the new inputs: `parse`, `parseIgnoreCase`,
+  `fromBytes` and `fromRaw` on every random layout and UuidV7, checked
+  against a reference written from the formats' definitions.
+- The benchmark measures UuidV7 generation and the ULID and UUIDv7
+  string round trips (about 7 and 10 ns on x86-64).
+
+### Changed
+- `RandomGenerator` checks its id type's full contract at compile time
+  (`Timestamp`, `Random`, `Parts`, and the signatures of `fromParts`,
+  `timestampFromUnixMillis`, `maxAt`, `timestamp`, `random` and `raw`),
+  so a type that doesn't fit gets one error naming what is missing.
+
+### Documentation
+- Doc comments on every public `RandomOrderedId` and `UuidV7`
+  declaration.
+- The README gives the collision odds for both formats.
+
 ## Version 0.2.0
 
 ### Added

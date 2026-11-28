@@ -51,3 +51,21 @@ pub const RawError = error{
 
 /// `OrderedId.parse`.
 pub const ParseError = encoding.DecodeError || RawError;
+
+/// `UuidV7.fromRaw` and `UuidV7.fromBytes`: a value that isn't a UUIDv7.
+pub const UuidRawError = error{
+    /// The version field (bits 48-51 of the UUID) is not 7.
+    NotVersion7,
+    /// The variant field (bits 64-65) is not `10`, the variant RFC 9562
+    /// defines; the value comes from some other UUID family.
+    NotRfc9562Variant,
+};
+
+/// `UuidV7.parse` and `UuidV7.parseIgnoreCase`.
+pub const UuidParseError = error{
+    /// Not exactly 36 characters.
+    InvalidLength,
+    /// A hyphen missing from its place, or anything but a hex digit
+    /// elsewhere (uppercase counts, for `parse`).
+    InvalidCharacter,
+} || UuidRawError;

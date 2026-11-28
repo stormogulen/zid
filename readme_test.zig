@@ -413,7 +413,60 @@ const checked_config = struct {
 
 test "README: checked config" {
     _ = checked_config;
+    _ = standards;
 }
+
+// ------------------------------------------------ Standard formats: ULID and UUIDv7
+
+const standards = struct {
+    test "README: ULID" {
+        // snippet: ulid
+        const EventKey = zid.RandomOrderedId(.ulid(struct {}));
+
+        // The ULID spec says readers accept any case; `parse` alone is strict.
+        const key = try EventKey.parseIgnoreCase("01arz3ndektsv4rrffq69g5fav");
+        const text = key.toString(); // "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        const bytes = key.toBytes(); // the ULID binary form, 16 bytes
+        // end snippet
+
+        try std.testing.expectEqualStrings("01ARZ3NDEKTSV4RRFFQ69G5FAV", &text);
+        try std.testing.expectEqual(key, try EventKey.fromBytes(bytes));
+    }
+
+    // snippet: uuid-type
+    const SessionId = zid.UuidV7(.{ .tag = struct {} });
+    // end snippet
+
+    test "README: UUIDv7 generator" {
+        const io = std.testing.io;
+        var clock = zid.MonotonicClock.init(io);
+        var random = zid.IoRandom.init(io);
+
+        // snippet: uuid-generator
+        var gen = zid.RandomGenerator(SessionId, zid.MonotonicClock, zid.IoRandom).init(.{
+            .clock = &clock,
+            .random = &random,
+        });
+
+        const id = try gen.next();
+        const text_form = id.toString(); // "01a1fea2-1313-7534-9e5f-2a748697e460", say
+        // end snippet
+
+        try std.testing.expectEqual(id, try SessionId.parse(&text_form));
+    }
+
+    test "README: UUIDv7 from outside" {
+        // snippet: uuid-parse
+        const id = try SessionId.parseIgnoreCase("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
+        const created = id.unixMillis(); // 1_645_557_742_000
+        const column = id.toBytes(); // for a 16-byte uuid column
+        // end snippet
+
+        try std.testing.expectEqual(1_645_557_742_000, created);
+        try std.testing.expectEqual(0x01, column[0]);
+        try std.testing.expectEqualStrings("017f22e2-79b0-7cc3-98c4-dc0c0c07398f", &id.toString());
+    }
+};
 
 test {
     _ = shared;
