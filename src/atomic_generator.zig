@@ -72,7 +72,18 @@ pub fn AtomicGenerator(
         pub const Node = IdType.Node;
         pub const NextError = errors.NextError;
 
-        // Internal state; construct with init/initAfter.
+        // Internal state; construct with init/initAfter/initAfterTimestamp.
+        //
+        // After initialization, only `state` is mutated (by the
+        // compare-and-swap in next(), which coordinates access to it
+        // between concurrent calls). The remaining fields are immutable
+        // after init and are made visible to other threads by whatever
+        // publishes this generator (thread spawn, a synchronized channel).
+        // The atomics here do not make unsynchronized publication of the
+        // generator itself safe. A new field must either stay immutable
+        // after init (with that publication edge) or be accessed
+        // atomically; a plain field written from several threads is a
+        // data race no handoff fixes.
         clock: *ClockType,
         /// Stored separately, unlike in `Generator`: the compare-and-swap
         /// needs the whole state in one u64, and the node is needed

@@ -118,7 +118,8 @@ pub fn RandomGenerator(
         /// Draws once from the random source on every call, first, even
         /// when the bits end up unused (same millisecond) or the call
         /// fails. So the draws never depend on the clock, which keeps a
-        /// seeded test deterministic in the simplest way.
+        /// seeded test deterministic in the simplest way. Keep the draw
+        /// before the clock read, so seeded tests stay deterministic.
         pub fn next(self: *Self) NextError!IdType {
             const fresh = drawStart(IdType, self.random);
             const timestamp = try IdType.timestampFromUnixMillis(self.clock.now().millis);

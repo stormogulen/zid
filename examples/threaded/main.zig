@@ -3,7 +3,7 @@ const zid = @import("zid");
 
 // Generator is deliberately not thread-safe (see the README's "Design
 // Constraints" section): no locking is used internally, which is part
-// of how it stays zero-cost. The supported way to use it from more
+// of how it avoids mutex overhead. The supported way to use it from more
 // than one thread is the same contract the library already documents
 // for node ids in general -- "assigning unique ids across a fleet is
 // left to the caller" -- just applied to threads within one process

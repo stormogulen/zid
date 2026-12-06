@@ -88,7 +88,10 @@ pub fn Generator(
             /// clock passes the last id's timestamp. That can take up
             /// to the tolerance, not the usual sub-millisecond, so
             /// `nextRetrying` can wait that long. The default, 0,
-            /// reports any backwards step.
+            /// reports any backwards step. A reading before the id type's
+            /// epoch is always `error.BeforeEpoch`, tolerance or not: the
+            /// tolerance absorbs regressions relative to the last issued
+            /// id, it does not extend the representable timestamp range.
             clock_skew_tolerance_ms: u64 = 0,
         };
 
@@ -235,6 +238,10 @@ pub fn successor(
 
 /// `nextRetrying` for both generators: `next()` until it reports anything
 /// but `SequenceExhausted`, calling `waiter.wait()` in between.
+///
+/// Note for RandomGenerator: every call to next(), retried or not,
+/// consumes one draw from the random source. A retry loop therefore
+/// advances the PRNG state once per attempt. See RandomGenerator.next.
 pub fn retryingNext(comptime Gen: type, gen: *Gen, waiter: anytype) errors.NextError!Gen.Id {
     comptime checkWaiter(@TypeOf(waiter));
 
@@ -250,15 +257,47 @@ pub fn retryingNext(comptime Gen: type, gen: *Gen, waiter: anytype) errors.NextE
 }
 
 /// A waiter is any value, or pointer to one, with a `wait()` method.
-/// Checked up front so a wrong one fails at the call site with one message.
+/// Checked up front so a wrong one fails at the call site with one message,
+/// like the contracts on clocks (`checkClock`) and id types (`checkIdFn`).
 fn checkWaiter(comptime Waiter: type) void {
-    const Target = switch (@typeInfo(Waiter)) {
-        .pointer => |pointer| pointer.child,
-        else => Waiter,
-    };
+    const by_pointer = @typeInfo(Waiter) == .pointer and @typeInfo(Waiter).pointer.size == .one;
+    const Target = if (by_pointer) @typeInfo(Waiter).pointer.child else Waiter;
+
+    const signature = "`pub fn wait(self: ...) void` (zid.SpinWait has it)";
     if (!isContainer(Target) or !@hasDecl(Target, "wait")) {
-        @compileError("nextRetrying's waiter must have a `wait()` method (like zid.SpinWait), found " ++
+        @compileError("nextRetrying's waiter must provide " ++ signature ++ ", found " ++
             @typeName(Waiter));
+    }
+
+    const wait_info = @typeInfo(@TypeOf(Target.wait));
+    if (wait_info != .@"fn") {
+        @compileError(@typeName(Target) ++ ".wait must be a function: " ++ signature);
+    }
+    const wait_fn = wait_info.@"fn";
+    if (wait_fn.params.len != 1) {
+        @compileError(@typeName(Target) ++ ".wait must take exactly one parameter (self): " ++ signature);
+    }
+    // A generic wait (params[0].type == null) can't be validated here, so
+    // reject it with the contract's message rather than an inference error
+    // at the call site.
+    const recv = wait_fn.params[0].type orelse
+        @compileError(@typeName(Target) ++ ".wait must have a concrete self parameter: " ++ signature);
+
+    // A by-value waiter is const at the call site (retryingNext calls
+    // waiter.wait() directly on the parameter, with no copy), so `wait`
+    // may take the value or a `*const T`, never a `*T`. A `*const T`
+    // waiter can't coerce to `*T`, so a mutable receiver is allowed only
+    // for exactly `*T`. (`T` and `*const T` receivers work for both
+    // forms through auto-ref and auto-deref in method call syntax.)
+    const mutable = by_pointer and !@typeInfo(Waiter).pointer.is_const;
+    const recv_ok = recv == Target or recv == *const Target or (mutable and recv == *Target);
+    if (!recv_ok) {
+        @compileError(@typeName(Target) ++ ".wait must take `self: " ++ @typeName(Target) ++
+            "` or `*const " ++ @typeName(Target) ++ "` (for a mutable `*" ++ @typeName(Target) ++
+            "` receiver, pass `&waiter`): " ++ signature);
+    }
+    if (wait_fn.return_type != void) {
+        @compileError(@typeName(Target) ++ ".wait must return void: " ++ signature);
     }
 }
 
@@ -706,4 +745,99 @@ test "persisting lastIssued as a string and resuming never repeats an id" {
     const last = try TestId.parse(&stored);
     var resumed = try Generator(TestId, clock.ManualClock).initAfter(.{ .node = 1, .clock = &manual }, last);
     try std.testing.expectEqual(2, (try resumed.next()).sequence());
+}
+
+const TinyRetryId = OrderedId(.{
+    .timestamp_bits = 41,
+    .node_bits = 10,
+    .sequence_bits = 1,
+    .tag = struct {},
+    .epoch = .unix,
+});
+
+const ValueWaiter = struct {
+    clock: *clock.ManualClock,
+
+    /// By-value receiver: the waiter is const at the call site, so it
+    /// can't mutate itself, but it can mutate through the pointer field.
+    pub fn wait(self: ValueWaiter) void {
+        self.clock.advance(1);
+    }
+};
+
+const ConstRecvValueWaiter = struct {
+    clock: *clock.ManualClock,
+
+    /// `*const T` receiver on a by-value waiter: allowed for both
+    /// waiter forms, and still mutable through the pointer field.
+    pub fn wait(self: *const ConstRecvValueWaiter) void {
+        self.clock.advance(1);
+    }
+};
+
+const ConstPtrWaiter = struct {
+    clock: *clock.ManualClock,
+
+    pub fn wait(self: *const ConstPtrWaiter) void {
+        self.clock.advance(1);
+    }
+};
+
+const DerefWaiter = struct {
+    clock: *clock.ManualClock,
+
+    /// Value receiver, called through a pointer in the test below.
+    pub fn wait(self: DerefWaiter) void {
+        self.clock.advance(1);
+    }
+};
+
+test "nextRetrying accepts a by-value waiter" {
+    var manual = clock.ManualClock{ .value = 1000 };
+    var gen = Generator(TinyRetryId, clock.ManualClock).init(.{ .node = 1, .clock = &manual });
+
+    _ = try gen.next();
+    _ = try gen.next(); // Two ids fit in a millisecond.
+    try std.testing.expectError(error.SequenceExhausted, gen.next());
+
+    const id = try gen.nextRetrying(ValueWaiter{ .clock = &manual });
+    try std.testing.expectEqual(1001, id.timestamp());
+}
+
+test "nextRetrying accepts a by-value waiter with a *const receiver" {
+    var manual = clock.ManualClock{ .value = 1000 };
+    var gen = Generator(TinyRetryId, clock.ManualClock).init(.{ .node = 1, .clock = &manual });
+
+    _ = try gen.next();
+    _ = try gen.next();
+    try std.testing.expectError(error.SequenceExhausted, gen.next());
+
+    const id = try gen.nextRetrying(ConstRecvValueWaiter{ .clock = &manual });
+    try std.testing.expectEqual(1001, id.timestamp());
+}
+
+test "nextRetrying accepts a *const waiter" {
+    var manual = clock.ManualClock{ .value = 1000 };
+    var gen = Generator(TinyRetryId, clock.ManualClock).init(.{ .node = 1, .clock = &manual });
+
+    _ = try gen.next();
+    _ = try gen.next();
+    try std.testing.expectError(error.SequenceExhausted, gen.next());
+
+    const waiter = ConstPtrWaiter{ .clock = &manual };
+    const id = try gen.nextRetrying(&waiter);
+    try std.testing.expectEqual(1001, id.timestamp());
+}
+
+test "nextRetrying accepts a pointer waiter whose wait takes the value" {
+    var manual = clock.ManualClock{ .value = 1000 };
+    var gen = Generator(TinyRetryId, clock.ManualClock).init(.{ .node = 1, .clock = &manual });
+
+    _ = try gen.next();
+    _ = try gen.next();
+    try std.testing.expectError(error.SequenceExhausted, gen.next());
+
+    var waiter = DerefWaiter{ .clock = &manual };
+    const id = try gen.nextRetrying(&waiter);
+    try std.testing.expectEqual(1001, id.timestamp());
 }

@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Changed
+
+- `checkWaiter` now validates the full `wait` signature at compile time
+  (exactly one concrete `self` parameter, a receiver the waiter form can
+  actually call, and a `void` return). A `wait` with a generic
+  (`anytype`) self is rejected too, since it can't be validated at the
+  contract boundary. Waiters that only had a declaration named `wait`
+  and relied on the call site to reject them now fail in `checkWaiter`
+  with a message naming the contract instead.
+
+### Documentation
+
+- `AtomicGenerator`: documented next to its state fields that only
+  `state` is mutated after init (by the compare-and-swap), that the plain
+  fields depend on the publication edge established by whoever shares the
+  generator (thread spawn, a synchronized channel), and that the internal
+  atomics do not make unsynchronized publication safe.
+- Documented that a clock reading before the id type's epoch is always
+  `error.BeforeEpoch`, regardless of `clock_skew_tolerance_ms`.
+- Documented that `RandomGenerator.next` keeps its draw before the clock
+  read, so failed calls and retries still consume randomness.
+- Replaced the unqualified "zero-cost" tagline with what is actually
+  guaranteed: no allocation and no mutexes in the generators (README and
+  examples).
+- Fixed the "Extending zid" note that said UUIDs don't sort the way
+  `OrderedId` does: `UuidV7` (and v6) are lexicographically
+  time-ordered, so the note now covers unordered ids (hash-based ids,
+  and UUID versions that aren't time-ordered, such as v4) and states
+  `UuidV7`'s per-generator ordering within a millisecond.
+
 ## Version 0.3.0
 
 ### Added

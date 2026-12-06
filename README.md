@@ -1,6 +1,6 @@
-# zid — Zero-Cost Ordered Identity in Zig
+# zid — Ordered Identity in Zig
 
-A small, zero-cost, compile-time verified ordered identity primitive.
+A small, strongly typed, compile-time verified ordered identity primitive: no allocation, no mutexes in the generators.
 
 [![CI](https://github.com/stormogulen/zid/actions/workflows/main.yml/badge.svg)](https://github.com/stormogulen/zid/actions/workflows/main.yml)
 
@@ -26,7 +26,7 @@ Requires Zig 0.16.0. Zig 0.17 is not supported yet.
 
 - **Type-level configuration** — Bit layout defined at type creation
 - **Compile-time verified** — Invalid configs fail at compile time
-- **Zero runtime cost** — All bit packing/unpacking is inlined
+- **No allocation, no mutexes** — The generators allocate nothing and take no mutexes of their own; all bit packing/unpacking is inlined
 - **Explicit errors** — Clock drift, sequence exhaustion surfaced to caller
 - **Testable** — Swappable clock implementations for deterministic tests
 - **Standard formats** — ULIDs and UUIDv7 (RFC 9562), as strings and bytes
@@ -34,7 +34,7 @@ Requires Zig 0.16.0. Zig 0.17 is not supported yet.
 ## Design Constraints
 
 - **`Generator` is single-threaded** — it is not safe to share across
-  threads; no locking is used, which is part of how it stays zero-cost.
+  threads; no locking is used, which is part of how it avoids mutex overhead.
   Give each thread its own `Generator` and node id (see
   `examples/threaded`), or share one node with `AtomicGenerator` (see
   [Sharing a generator across threads](#sharing-a-generator-across-threads)).
@@ -71,8 +71,11 @@ that follows the same shape counts as part of the zid ecosystem:
 
 A couple of things worth knowing if you're adding a new identifier type:
 
-- **UUIDs or hash-based ids** don't sort the way `OrderedId` does —
-  that's fine, just say so in the doc comment.
+- **Unordered ids** (hash-based ids, and UUID versions that aren't
+  lexicographically time-ordered, such as v4) don't sort the way
+  `OrderedId` does — that's fine, just say so in the doc comment.
+  (`UuidV7` and v6 do: `UuidV7` sorts by timestamp first, and ids from
+  one generator strictly increase even within a millisecond.)
 - **Wrapping a C library** is a different deal than pure Zig bit
   math — the FFI calls aren't free, C error codes should become real
   Zig errors, and it should be clear who owns any memory. Still
