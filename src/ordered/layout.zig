@@ -63,9 +63,9 @@ pub fn Layout(comptime config: Config) type {
 
         /// Field types sized exactly to the layout. A value of these
         /// types always fits its field, so packing never has to check.
-        pub const Timestamp = std.meta.Int(.unsigned, timestamp_bits);
-        pub const Node = std.meta.Int(.unsigned, node_bits);
-        pub const Sequence = std.meta.Int(.unsigned, sequence_bits);
+        pub const Timestamp = @Int(.unsigned, timestamp_bits);
+        pub const Node = @Int(.unsigned, node_bits);
+        pub const Sequence = @Int(.unsigned, sequence_bits);
 
         pub const Parts = struct {
             timestamp: Timestamp,

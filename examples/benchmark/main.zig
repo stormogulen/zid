@@ -16,7 +16,6 @@
 //     zig build run-benchmark -Doptimize=ReleaseFast
 
 const std = @import("std");
-const builtin = @import("builtin");
 const zid = @import("zid");
 
 const BenchId = zid.OrderedId(.{
@@ -225,8 +224,10 @@ pub fn main(init: std.process.Init) !void {
     var stdout = std.Io.File.stdout().writer(io, &buffer);
     const writer = &stdout.interface;
 
-    if (builtin.mode == .Debug) {
-        try writer.print("warning: Debug build, numbers include safety checks. Use -Doptimize=ReleaseFast.\n\n", .{});
+    // `runtime_safety` rather than checking for Debug mode: the mode's tags
+    // were renamed in Zig 0.17, and ReleaseSafe skews the numbers too.
+    if (std.debug.runtime_safety) {
+        try writer.print("warning: safety checks are on, so the numbers include them. Use -Doptimize=ReleaseFast.\n\n", .{});
     }
     try writer.print("Generating {d} ids per benchmark...\n\n", .{iterations});
     try writer.flush();

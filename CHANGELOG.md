@@ -4,6 +4,12 @@
 
 ### Changed
 
+- Builds and passes its tests on Zig 0.17.1 as well as 0.16.0, and CI
+  tests both. No API change. The clock, random-source and waiter
+  signature checks now compare whole function types (`@typeInfo` changed
+  shape in 0.17), so a wrong `now`, `fill` or `wait` reports the type it
+  found.
+
 - `checkWaiter` now validates the full `wait` signature at compile time
   (exactly one concrete `self` parameter, a receiver the waiter form can
   actually call, and a `void` return). A `wait` with a generic

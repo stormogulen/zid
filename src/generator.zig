@@ -259,9 +259,15 @@ pub fn retryingNext(comptime Gen: type, gen: *Gen, waiter: anytype) errors.NextE
 /// A waiter is any value, or pointer to one, with a `wait()` method.
 /// Checked up front so a wrong one fails at the call site with one message,
 /// like the contracts on clocks (`checkClock`) and id types (`checkIdFn`).
+///
+/// Whole-type compares rather than `@typeInfo` fields: they read the same on
+/// Zig 0.16 and 0.17, where the layout of `@typeInfo` changed. They also
+/// reject a generic (`anytype`) self, which can't be validated here.
 fn checkWaiter(comptime Waiter: type) void {
-    const by_pointer = @typeInfo(Waiter) == .pointer and @typeInfo(Waiter).pointer.size == .one;
-    const Target = if (by_pointer) @typeInfo(Waiter).pointer.child else Waiter;
+    const Pointee = if (@typeInfo(Waiter) == .pointer) std.meta.Child(Waiter) else void;
+    const mutable = Waiter == *Pointee;
+    const by_pointer = mutable or Waiter == *const Pointee;
+    const Target = if (by_pointer) Pointee else Waiter;
 
     const signature = "`pub fn wait(self: ...) void` (zid.SpinWait has it)";
     if (!isContainer(Target) or !@hasDecl(Target, "wait")) {
@@ -269,36 +275,18 @@ fn checkWaiter(comptime Waiter: type) void {
             @typeName(Waiter));
     }
 
-    const wait_info = @typeInfo(@TypeOf(Target.wait));
-    if (wait_info != .@"fn") {
-        @compileError(@typeName(Target) ++ ".wait must be a function: " ++ signature);
-    }
-    const wait_fn = wait_info.@"fn";
-    if (wait_fn.params.len != 1) {
-        @compileError(@typeName(Target) ++ ".wait must take exactly one parameter (self): " ++ signature);
-    }
-    // A generic wait (params[0].type == null) can't be validated here, so
-    // reject it with the contract's message rather than an inference error
-    // at the call site.
-    const recv = wait_fn.params[0].type orelse
-        @compileError(@typeName(Target) ++ ".wait must have a concrete self parameter: " ++ signature);
-
     // A by-value waiter is const at the call site (retryingNext calls
     // waiter.wait() directly on the parameter, with no copy), so `wait`
     // may take the value or a `*const T`, never a `*T`. A `*const T`
     // waiter can't coerce to `*T`, so a mutable receiver is allowed only
     // for exactly `*T`. (`T` and `*const T` receivers work for both
     // forms through auto-ref and auto-deref in method call syntax.)
-    const mutable = by_pointer and !@typeInfo(Waiter).pointer.is_const;
-    const recv_ok = recv == Target or recv == *const Target or (mutable and recv == *Target);
-    if (!recv_ok) {
-        @compileError(@typeName(Target) ++ ".wait must take `self: " ++ @typeName(Target) ++
-            "` or `*const " ++ @typeName(Target) ++ "` (for a mutable `*" ++ @typeName(Target) ++
-            "` receiver, pass `&waiter`): " ++ signature);
-    }
-    if (wait_fn.return_type != void) {
-        @compileError(@typeName(Target) ++ ".wait must return void: " ++ signature);
-    }
+    const Wait = @TypeOf(Target.wait);
+    if (Wait == fn (Target) void or Wait == fn (*const Target) void) return;
+    if (mutable and Wait == fn (*Target) void) return;
+    @compileError(@typeName(Target) ++ ".wait must be `fn (self: " ++ @typeName(Target) ++
+        ") void` or take `*const " ++ @typeName(Target) ++ "` (for a mutable `*" ++ @typeName(Target) ++
+        "` receiver, pass `&waiter`), found " ++ @typeName(Wait));
 }
 
 /// The largest id `node` can issue at `timestamp`: resuming after it skips
@@ -333,18 +321,11 @@ pub fn checkClock(comptime generator_name: []const u8, comptime ClockType: type)
         @compileError(generator_name ++ "'s ClockType must provide " ++ now_signature);
     }
 
-    const now_info = @typeInfo(@TypeOf(ClockType.now));
-    if (now_info != .@"fn") {
-        @compileError(@typeName(ClockType) ++ ".now must be a function: " ++ now_signature);
-    }
-
-    const now_fn = now_info.@"fn";
-    if (now_fn.params.len != 1 or now_fn.params[0].type != *ClockType) {
-        @compileError(@typeName(ClockType) ++ ".now must take exactly `self: *" ++
-            @typeName(ClockType) ++ "`: " ++ now_signature);
-    }
-    if (now_fn.return_type != clock.UnixMillis) {
-        @compileError(@typeName(ClockType) ++ ".now must return zid.UnixMillis, which names its unit: " ++ now_signature);
+    // Comparing whole function types reads the same on every Zig version;
+    // the layout of `@typeInfo(...).@"fn"` changed in 0.17.
+    const Now = @TypeOf(ClockType.now);
+    if (Now != fn (*ClockType) clock.UnixMillis) {
+        @compileError(@typeName(ClockType) ++ ".now must be " ++ now_signature ++ ", found " ++ @typeName(Now));
     }
 }
 

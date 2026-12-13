@@ -54,7 +54,7 @@ pub fn build(b: *std.Build) void {
 
     // Format
     const fmt_step = b.step("fmt", "Format Zig source files");
-    const fmt = b.addFmt(.{ .paths = &.{ "build.zig", "build.zig.zon", "readme_test.zig", "src", "examples" } });
+    const fmt = addFmt(b, &.{ "build.zig", "build.zig.zon", "readme_test.zig", "src", "examples" });
     fmt_step.dependOn(&fmt.step);
 
     const ExampleDef = struct { name: []const u8, path: []const u8, step_name: []const u8, desc: []const u8 };
@@ -93,10 +93,27 @@ pub fn build(b: *std.Build) void {
 
         const run_cmd = b.addRunArtifact(exe);
 
-        if (b.args) |args| {
-            run_cmd.addArgs(args);
-        }
+        addPassthroughArgs(b, run_cmd);
         const run_step = b.step(ex.step_name, ex.desc);
         run_step.dependOn(&run_cmd.step);
+    }
+}
+
+/// `zig fmt` over `paths`. Zig 0.17 takes `LazyPath`s here, 0.16 plain strings.
+fn addFmt(b: *std.Build, comptime paths: []const []const u8) *std.Build.Step.Fmt {
+    if (@FieldType(std.Build.Step.Fmt.Options, "paths") == []const std.Build.LazyPath) {
+        var lazy: [paths.len]std.Build.LazyPath = undefined;
+        for (&lazy, paths) |*l, p| l.* = b.path(p);
+        return b.addFmt(.{ .paths = &lazy }); // copied by addFmt
+    }
+    return b.addFmt(.{ .paths = paths });
+}
+
+/// Forward `zig build <step> -- ARGS`. Zig 0.17 replaced `b.args` with `addPassthruArgs`.
+fn addPassthroughArgs(b: *std.Build, run: *std.Build.Step.Run) void {
+    if (@hasDecl(std.Build.Step.Run, "addPassthruArgs")) {
+        run.addPassthruArgs();
+    } else if (b.args) |args| {
+        run.addArgs(args);
     }
 }

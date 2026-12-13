@@ -65,8 +65,8 @@ pub fn RandomOrderedId(comptime config: RandomConfig) type {
         }
     }
 
-    const TimestampInt = std.meta.Int(.unsigned, config.timestamp_bits);
-    const RandomInt = std.meta.Int(.unsigned, config.random_bits);
+    const TimestampInt = @Int(.unsigned, config.timestamp_bits);
+    const RandomInt = @Int(.unsigned, config.random_bits);
 
     comptime {
         // Every timestamp must map to a u64 Unix millisecond, as in OrderedId.
@@ -347,7 +347,7 @@ test "toString and parse round trip; parse is strict" {
     const text = id.toString();
     try std.testing.expect(id.eql(try TestId.parse(&text)));
     try std.testing.expectError(error.InvalidLength, TestId.parse("TOOSHORT"));
-    try std.testing.expectError(error.InvalidCharacter, TestId.parse("0" ** 25 ++ "a"));
+    try std.testing.expectError(error.InvalidCharacter, TestId.parse(&@as([25]u8, @splat('0')) ++ "a"));
 }
 
 test "format uses the name and shows the random bits in hex" {

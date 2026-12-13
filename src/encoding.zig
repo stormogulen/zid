@@ -246,8 +246,14 @@ test "decoding is strict about case and look-alike characters" {
     try std.testing.expectError(error.InvalidCharacter, decode("00000000000 0"));
 }
 
+/// `n` copies of `c`, for test inputs. (`**` is gone in Zig 0.17.)
+fn repeat(comptime c: u8, comptime n: usize) *const [n]u8 {
+    const text: [n]u8 = @splat(c);
+    return &text;
+}
+
 test "every length but encoded_len is rejected" {
-    const text = "0" ** (encoded_len + 3);
+    const text = repeat('0', encoded_len + 3);
     for (0..text.len + 1) |len| {
         if (len == encoded_len) continue;
         try std.testing.expectError(error.InvalidLength, decode(text[0..len]));
@@ -290,8 +296,8 @@ test "ordering holds across character boundaries" {
 test "u128: known vectors, including the largest ULID" {
     const C = Codec(u128);
     try std.testing.expectEqual(26, C.encoded_len);
-    try std.testing.expectEqualStrings("0" ** 26, &C.encode(0));
-    try std.testing.expectEqualStrings("0" ** 25 ++ "1", &C.encode(1));
+    try std.testing.expectEqualStrings(repeat('0', 26), &C.encode(0));
+    try std.testing.expectEqualStrings(repeat('0', 25) ++ "1", &C.encode(1));
     // The ULID spec gives this as the largest valid ULID.
     try std.testing.expectEqualStrings("7ZZZZZZZZZZZZZZZZZZZZZZZZZ", &C.encode(std.math.maxInt(u128)));
     try std.testing.expectEqual(std.math.maxInt(u128), try C.decode("7ZZZZZZZZZZZZZZZZZZZZZZZZZ"));
@@ -299,9 +305,9 @@ test "u128: known vectors, including the largest ULID" {
 
 test "u128: the leading character holds 3 bits" {
     const C = Codec(u128);
-    try std.testing.expectError(error.ValueTooLarge, C.decode("8" ++ "0" ** 25));
-    try std.testing.expectError(error.InvalidLength, C.decode("0" ** 13));
-    try std.testing.expectError(error.InvalidCharacter, C.decode("0" ** 25 ++ "u"));
+    try std.testing.expectError(error.ValueTooLarge, C.decode("8" ++ repeat('0', 25)));
+    try std.testing.expectError(error.InvalidLength, C.decode(repeat('0', 13)));
+    try std.testing.expectError(error.InvalidCharacter, C.decode(repeat('0', 25) ++ "u"));
 }
 
 test "u128: each bit lands in its own place and round trips" {

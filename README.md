@@ -4,7 +4,7 @@ A small, strongly typed, compile-time verified ordered identity primitive: no al
 
 [![CI](https://github.com/stormogulen/zid/actions/workflows/main.yml/badge.svg)](https://github.com/stormogulen/zid/actions/workflows/main.yml)
 
-[![Zig](https://img.shields.io/badge/zig-0.16.0-orange)](https://ziglang.org/)
+[![Zig](https://img.shields.io/badge/zig-0.16.0%20%7C%200.17.1-orange)](https://ziglang.org/)
 
 
 ## Install
@@ -20,7 +20,7 @@ const zid = b.dependency("zid", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("zid", zid.module("zid"));
 ```
 
-Requires Zig 0.16.0. Zig 0.17 is not supported yet.
+Works with Zig 0.16.0 and 0.17.1; CI tests both.
 
 ## Features
 

@@ -219,11 +219,10 @@ fn checkRandomSource(comptime RandomType: type) void {
     if (!generator.isContainer(RandomType) or !@hasDecl(RandomType, "fill")) {
         @compileError("RandomGenerator's RandomType must provide " ++ signature);
     }
-    const info = @typeInfo(@TypeOf(RandomType.fill));
-    if (info != .@"fn") @compileError(@typeName(RandomType) ++ ".fill must be a function: " ++ signature);
-    const f = info.@"fn";
-    if (f.params.len != 2 or f.params[0].type != *RandomType or f.params[1].type != []u8 or f.return_type != void) {
-        @compileError(@typeName(RandomType) ++ ".fill has the wrong signature; expected " ++ signature);
+    // A whole-type compare, as in `generator.checkClock`.
+    const Fill = @TypeOf(RandomType.fill);
+    if (Fill != fn (*RandomType, []u8) void) {
+        @compileError(@typeName(RandomType) ++ ".fill must be " ++ signature ++ ", found " ++ @typeName(Fill));
     }
 }
 
